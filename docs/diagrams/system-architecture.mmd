@@ -1,0 +1,47 @@
+flowchart TB
+    U["User Browser (en / ja)"]
+
+    subgraph Client["Client Boundary"]
+        FE["Next.js 15 Frontend (React 19, TypeScript, Tailwind, next-intl, PDF.js, Cytoscape.js)"]
+    end
+
+    subgraph Proxy["Edge / Observability (infra/)"]
+        NGX["Nginx Reverse Proxy (TLS in prod)"]
+        OBS["OpenTelemetry / Prometheus / Grafana"]
+    end
+
+    subgraph App["Application Boundary (Modular Monolith - Shared Python 3.12 Codebase)"]
+        API["FastAPI Backend (/api/v1 REST + SSE, /health, /metrics)"]
+        CW["Celery 5 Workers (parse, chunk, embed, index, graph, purge, eval)"]
+    end
+
+    subgraph Data["Persistence & Broker Boundary"]
+        PG[("PostgreSQL 16 + pgvector + pg_trgm + RLS")]
+        REDIS[("Redis 7 (Celery broker, rate limits)")]
+        MINIO[("MinIO / S3-Compatible Storage (private buckets)")]
+    end
+
+    subgraph External["External / Pluggable Providers (Backend Adapters Only)"]
+        OCR["OCR Provider (Default: Tesseract jpn+eng)"]
+        EMB["Embedding Provider (M8 benchmark: BGE-M3 / multilingual-e5-large)"]
+        RR["Reranker Provider (bge-reranker-v2-m3)"]
+        LLM["LLM Provider (Default: Claude API)"]
+    end
+
+    U --> NGX
+    NGX --> FE
+    FE -->|"REST + SSE via generated OpenAPI client"| API
+    API -->|"SQLAlchemy 2 async + app.workspace_id RLS"| PG
+    API -->|"Enqueue tasks (IDs only)"| REDIS
+    API -->|"Private object access / upload"| MINIO
+    API -->|"Query embedding"| EMB
+    API -->|"Rerank top 50 to 8"| RR
+    API -->|"Grounded generation"| LLM
+    REDIS --> CW
+    CW -->|"Single-txn writes + RLS"| PG
+    CW -->|"Read originals / write artifacts"| MINIO
+    CW -->|"Scanned PDF OCR"| OCR
+    CW -->|"Batch chunk embeddings"| EMB
+    CW -->|"Entity / claim / eval calls"| LLM
+    API -.->|"JSON logs, traces, /metrics"| OBS
+    CW -.->|"JSON logs, traces, metrics"| OBS

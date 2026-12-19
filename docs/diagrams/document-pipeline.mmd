@@ -1,0 +1,37 @@
+flowchart TD
+    A["Client Upload: POST /api/v1/workspaces/{id}/documents"] --> B["M3: Auth, RBAC, Extension/MIME/Size/Page Validation"]
+    B --> C{"Valid File?"}
+    C -- No --> ERR["Return 4xx Error Envelope"]
+    C -- Yes --> D["Compute SHA-256 & Check Workspace Duplicates"]
+    D --> E{"Active Duplicate?"}
+    E -- Yes --> ERR2["Reject / Point to Existing Version"]
+    E -- No --> F["Store Original Binary in MinIO (workspace-scoped key)"]
+    F --> G["Create documents + document_versions (status = uploaded)"]
+    G --> H["Enqueue Celery Task: (version_id, stage = parse)"]
+
+    H --> P1["M4 parse: PyMuPDF + Docling layout/tables"]
+    P1 --> OCRCHK{"Scanned / Low Text?"}
+    OCRCHK -- Yes --> OCR["OCR Provider (Default: Tesseract jpn+eng)"]
+    OCRCHK -- No --> P2["Detect Language, Offsets, Quality Score"]
+    OCR --> P2
+    P2 --> P3["Persist pages & page_elements (single txn) -> enqueue chunk"]
+
+    P3 --> C1["M5 chunk: Clean Text, Structure, Parent (0) & Child (1) Chunks"]
+    C1 --> C2["Persist chunks with Exact Offsets (idempotent) -> enqueue embed"]
+
+    C2 --> E1["M6 embed: Pluggable Embedding Provider (active model_id)"]
+    E1 --> DEL1{"Version Deleting?"}
+    DEL1 -- Yes --> ABORT["Abort Commit (Do Not Recreate Data)"]
+    DEL1 -- No --> E2["Persist chunk_embeddings (single txn) -> enqueue index"]
+
+    E2 --> I1["M6 index: Refresh HNSW, fts_en, pg_trgm Indexes"]
+    I1 --> I2["Mark version ready & Apply Transactional Active-Version Policy"]
+    I2 --> G1["M12 graph: Extract Entities, Mentions, Relations, knowledge_claims"]
+    G1 --> DONE["Version Ready & Searchable + Knowledge Graph Built"]
+
+    P1 -.->|"Failure: 3x exp backoff"| FAIL["processing_jobs = failed"]
+    C1 -.->|"Failure: 3x exp backoff"| FAIL
+    E1 -.->|"Failure: 3x exp backoff"| FAIL
+    I1 -.->|"Failure: 3x exp backoff"| FAIL
+    G1 -.->|"Failure: 3x exp backoff"| FAIL
+    FAIL -.->|"POST /versions/{id}/reprocess"| RETRY["Resume From Failed Stage"]

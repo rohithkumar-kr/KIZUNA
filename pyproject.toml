@@ -1,0 +1,93 @@
+[project]
+name = "kizuna"
+version = "0.1.0"
+description = "Multilingual, evidence-grounded technical research platform (M1 Application Foundation)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "asyncpg>=0.30,<1.0",
+    "celery[redis]>=5.4,<6.0",
+    "fastapi>=0.115,<1.0",
+    "httpx>=0.27,<1.0",
+    "opentelemetry-api>=1.28,<2.0",
+    "opentelemetry-sdk>=1.28,<2.0",
+    "packaging>=24.0,<27.0",
+    "prometheus-client>=0.21,<1.0",
+    "pydantic>=2.9,<3.0",
+    "pydantic-settings>=2.6,<3.0",
+    "redis>=6.1.0,<7.0",
+    "sqlalchemy[asyncio]>=2.0,<3.0",
+    "uvicorn[standard]>=0.32,<1.0",
+]
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.1,<3.0",
+    "mypy>=1.13,<2.0",
+    "pytest>=8.3,<10.0",
+    "pytest-asyncio>=0.24,<2.0",
+    "ruff>=0.8,<1.0",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["backend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC", "S"]
+ignore = ["S101"]  # pytest uses assert
+
+[tool.ruff.lint.per-file-ignores]
+"backend/tests/**" = ["S105", "S106", "S107", "S108"]
+"backend/app/main.py" = ["B008"]  # FastAPI Depends() in signature
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "backend"
+strict = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["celery"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --strict-markers"
+
+[tool.importlinter]
+root_package = "app"
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+name = "Core interfaces must remain free of implementation imports"
+type = "forbidden"
+source_modules = ["app.core.interfaces"]
+forbidden_modules = [
+    "app.core.config",
+    "app.core.db_session",
+    "app.core.errors",
+    "app.core.health",
+    "app.core.logging",
+    "app.core.security",
+    "app.core.service",
+    "app.core.telemetry",
+    "app.main",
+    "app.worker",
+]
+
+[[tool.importlinter.contracts]]
+name = "Core module cannot import entrypoint or worker"
+type = "forbidden"
+source_modules = ["app.core"]
+forbidden_modules = ["app.main", "app.worker"]

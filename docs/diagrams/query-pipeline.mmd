@@ -1,0 +1,27 @@
+flowchart TD
+    Q["User Question: POST /api/v1/conversations/{id}/messages (SSE)"] --> AUTH["M14: Validate JWT, Workspace Membership, Set app.workspace_id RLS"]
+    AUTH --> M7["M7: Language Detection (en/ja), Normalization, Terms, Expansions, Optional Translated Variant"]
+
+    M7 --> DENSE["M8: Dense Vector Search (pgvector cosine, active model_id)"]
+    M7 --> KW["M8: Keyword Search (English fts_en + Japanese pg_trgm / n-gram)"]
+
+    DENSE --> FLT["Mandatory SQL Filter: workspace_id + active/requested version + not deleting"]
+    KW --> FLT
+    FLT --> RRF["M8: Reciprocal Rank Fusion (top 50, provisional k = 60)"]
+
+    RRF --> RR["M9: Multilingual Cross-Encoder Rerank (top 50 to best 8)"]
+    RR --> EXP["M9: Deduplicate & Expand Level-0 Parent Context"]
+    EXP --> CONF{"M9: Evidence Confidence Sufficient?"}
+
+    CONF -- No --> ABST["SSE: retrieval -> abstain (reason) -> done"]
+    ABST --> SAVE_A["Persist Abstained Message & retrieval_traces"]
+
+    CONF -- Yes --> PROMPT["M10: Construct Untrusted-Evidence Prompt (requested en/ja language)"]
+    PROMPT --> LLM["M10: Pluggable LLM Provider (Default: Claude API)"]
+    LLM --> STRM["SSE: retrieval -> token chunks -> citation events"]
+    STRM --> VER["M10/M11: Verify Every Claim & Citation vs Source Chunk"]
+    VER --> VSTAT["Classify Claims: supported / partial / unsupported"]
+    VSTAT --> PERSIST["Persist messages, claims, citations & retrieval_traces (tokens, latency, cost)"]
+    PERSIST --> DONE["SSE: verification -> done (token & cost totals)"]
+
+    LLM -.->|"Provider Timeout / Error"| ERR["Controlled Generation Failure (Distinct From Abstention)"]

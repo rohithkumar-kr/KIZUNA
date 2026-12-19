@@ -1,0 +1,957 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "KIZUNA API (M0 Contract Skeleton)",
+    "version": "0.1.0-m0",
+    "summary": "Contract skeleton derived from Kizuna technical blueprint.pdf and supporting SRS/SAD documents.",
+    "description": "M0 contract skeleton ONLY. No endpoints are implemented. Endpoints derived from Blueprint §6 carry x-contract-status='baseline'; endpoints added from SRS/SAD or missing exact wire schemas carry x-contract-status='proposed'. All request/response fields not explicitly fixed by source documents are marked provisional pending M1/M2/M14 ADRs."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8000",
+      "description": "Local Docker Compose backend (proposed default)"
+    }
+  ],
+  "tags": [
+    { "name": "Health", "description": "Liveness, readiness, and Prometheus metrics (M1)" },
+    { "name": "Auth", "description": "Registration, login, rotating refresh tokens, logout (M14)" },
+    { "name": "Workspaces", "description": "Workspace creation and role membership (M14)" },
+    { "name": "Documents", "description": "Upload, metadata, versions, pages, deletion (M3/M4)" },
+    { "name": "Processing", "description": "Ingestion job status and reprocessing (M6)" },
+    { "name": "Search", "description": "Retrieval-only hybrid search (M8)" },
+    { "name": "Chat", "description": "Conversations and SSE streaming Q&A (M15)" },
+    { "name": "Evidence", "description": "Claim citations and retrieval traces (M11)" },
+    { "name": "Graph", "description": "Knowledge graph and entities (M12)" },
+    { "name": "Conflicts", "description": "Detected claim conflicts (M13)" },
+    { "name": "Evaluation", "description": "Evaluation runs and metric reports (M16)" }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "Liveness and readiness check",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-OPS-001; SAD §16.4",
+        "responses": {
+          "200": {
+            "description": "Service healthy",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthResponse" }
+              }
+            }
+          },
+          "503": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "Prometheus metrics scrape endpoint",
+        "x-contract-status": "baseline",
+        "x-source": "BP §2, §6",
+        "responses": {
+          "200": {
+            "description": "Prometheus exposition text format",
+            "content": { "text/plain": { "schema": { "type": "string" } } }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Register a new user account",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-AUTH-001",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "User registered (response payload finalized in M14)" },
+          "409": { "$ref": "#/components/responses/ErrorResponse" },
+          "422": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Authenticate and issue JWT access token plus HttpOnly refresh cookie",
+        "x-contract-status": "baseline",
+        "x-source": "BP §2, §6; SRS FR-AUTH-002/003",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated; refresh token set in HttpOnly cookie",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TokenResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "422": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Rotate HttpOnly refresh token cookie and issue new access token",
+        "x-contract-status": "baseline",
+        "x-source": "BP §2, §6",
+        "responses": {
+          "200": {
+            "description": "Token rotated",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TokenResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Revoke active refresh-token session and clear cookie",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-AUTH-004",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "204": { "description": "Logged out and session revoked" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/workspaces": {
+      "get": {
+        "tags": ["Workspaces"],
+        "summary": "List workspaces accessible to the current user",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Workspace list (pagination format proposed in api-conventions.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/WorkspaceSummary" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      },
+      "post": {
+        "tags": ["Workspaces"],
+        "summary": "Create a workspace",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-AUTH-005",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateWorkspaceRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Workspace created",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WorkspaceSummary" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "422": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/workspaces/{id}/members": {
+      "post": {
+        "tags": ["Workspaces"],
+        "summary": "Add or manage workspace member role (registered users only)",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-AUTH-006; CF-008",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AddMemberRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Membership updated (exact response schema finalized in M14)" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/workspaces/{id}/documents": {
+      "post": {
+        "tags": ["Documents"],
+        "summary": "Upload a document and queue async ingestion",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-DOC-001/002; CF-006",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file"],
+                "properties": {
+                  "file": { "type": "string", "format": "binary" },
+                  "title": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Document and version created with status 'uploaded'",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DocumentUploadResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "413": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/documents/{id}": {
+      "get": {
+        "tags": ["Documents"],
+        "summary": "Get document metadata",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-DOC-005",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "200": {
+            "description": "Document metadata",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DocumentSummary" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      },
+      "delete": {
+        "tags": ["Documents"],
+        "summary": "Soft-delete document and schedule asynchronous purge",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-DOC-007; CF-015",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "202": { "description": "Deletion accepted; async purge scheduled" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/documents/{id}/versions": {
+      "get": {
+        "tags": ["Documents"],
+        "summary": "List version history for a document",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-DOC-005/008",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "200": {
+            "description": "Document versions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/DocumentVersionSummary" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/documents/{id}/pages/{n}": {
+      "get": {
+        "tags": ["Documents"],
+        "summary": "Get page canonical text, layout elements, and bounding boxes for viewer",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; BP §5 pages/page_elements",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ResourceId" },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 },
+            "description": "1-based page number"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page text and layout elements with bounding boxes",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PageDetail" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/versions/{id}/status": {
+      "get": {
+        "tags": ["Processing"],
+        "summary": "Get stage-by-stage processing status from processing_jobs",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-ING-009",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "200": {
+            "description": "Stage job statuses",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/VersionStatusResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/versions/{id}/reprocess": {
+      "post": {
+        "tags": ["Processing"],
+        "summary": "Restart processing from the failed stage",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-ING-010",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "202": { "description": "Reprocessing enqueued from failed stage" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/workspaces/{id}/search": {
+      "post": {
+        "tags": ["Search"],
+        "summary": "Hybrid retrieval only (no LLM generation); returns ranked chunks with scores",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6; SRS FR-RET-001..013",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SearchRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ranked retrieval candidates",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SearchResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "422": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/messages": {
+      "post": {
+        "tags": ["Chat"],
+        "summary": "Ask a question; streams answer events over Server-Sent Events (SSE)",
+        "description": "Contract note (CF-004): Blueprint mandates SSE events in order: retrieval, token, citation, verification, done (or abstain instead of token). SRS v1.2 excludes streaming. Pending formal ADR.",
+        "x-contract-status": "baseline-with-conflict",
+        "x-conflict-id": "CF-004",
+        "x-source": "BP §6",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AskQuestionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SSE stream (events: retrieval, token, citation, verification, done | abstain)",
+            "content": { "text/event-stream": { "schema": { "type": "string" } } }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/messages/{id}/citations": {
+      "get": {
+        "tags": ["Evidence"],
+        "summary": "Get claim-to-evidence citation links and character ranges",
+        "x-contract-status": "baseline",
+        "x-source": "BP §5 claims/citations, §6",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "200": {
+            "description": "Claims and linked citations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/ClaimWithCitations" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/messages/{id}/trace": {
+      "get": {
+        "tags": ["Evidence"],
+        "summary": "Get full retrieval trace for an assistant message",
+        "x-contract-status": "baseline",
+        "x-source": "BP §5 retrieval_traces, §6",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "200": {
+            "description": "Retrieval trace record",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RetrievalTraceResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/workspaces/{id}/graph": {
+      "get": {
+        "tags": ["Graph"],
+        "summary": "Get workspace knowledge graph nodes and edges",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "200": { "description": "Graph subgraph payload (detailed schema finalized in M12)" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/entities/{id}": {
+      "get": {
+        "tags": ["Graph"],
+        "summary": "Get entity details and neighbourhood",
+        "x-contract-status": "baseline",
+        "x-source": "BP §6",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "200": { "description": "Entity detail and neighbourhood (detailed schema finalized in M12)" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/workspaces/{id}/conflicts": {
+      "get": {
+        "tags": ["Conflicts"],
+        "summary": "List detected contradictions, numeric disagreements, and scope conflicts",
+        "x-contract-status": "baseline",
+        "x-source": "BP §5 conflicts, §6",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "200": {
+            "description": "Workspace conflict records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/ConflictSummary" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/eval/runs": {
+      "post": {
+        "tags": ["Evaluation"],
+        "summary": "Trigger an evaluation run (admin only — scope tracked in CF-032)",
+        "x-contract-status": "baseline-with-conflict",
+        "x-conflict-id": "CF-032",
+        "x-source": "BP §6; SRS §5.8",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "202": { "description": "Evaluation run queued (exact request/response schema finalized in M16)" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "429": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/eval/runs/{id}": {
+      "get": {
+        "tags": ["Evaluation"],
+        "summary": "Read evaluation run metrics report (admin only — scope tracked in CF-032)",
+        "x-contract-status": "baseline-with-conflict",
+        "x-conflict-id": "CF-032",
+        "x-source": "BP §6",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/ResourceId" }],
+        "responses": {
+          "200": { "description": "Evaluation run report (exact metric schema finalized in M16)" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/documents/{id}/versions/{version_id}/activate": {
+      "post": {
+        "tags": ["Documents"],
+        "summary": "PROPOSED: Manually activate or roll back to a ready/indexed version",
+        "x-contract-status": "proposed",
+        "x-conflict-id": "CF-023",
+        "x-source": "SRS FR-DOC-014, §5.2.2 (not in BP §6 endpoint table)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/ResourceId" },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Proposed: active version switched transactionally" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/feedback": {
+      "post": {
+        "tags": ["Chat"],
+        "summary": "PROPOSED: Submit rating/comment feedback on an answer",
+        "x-contract-status": "proposed",
+        "x-conflict-id": "CF-029",
+        "x-source": "SRS FR-GEN-010; SAD §12.2; DBDD §6.14 (absent in BP)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "201": { "description": "Proposed: feedback recorded (pending CF-029 approval)" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Short-lived JWT access token (rotating refresh token delivered via HttpOnly cookie)."
+      }
+    },
+    "parameters": {
+      "ResourceId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "format": "uuid" },
+        "description": "UUID identifier of the target resource"
+      }
+    },
+    "responses": {
+      "ErrorResponse": {
+        "description": "Canonical KIZUNA error envelope (BP §6)",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message", "request_id"],
+            "properties": {
+              "code": { "type": "string", "description": "Stable machine-readable error code" },
+              "message": { "type": "string", "description": "Safe human-readable error message" },
+              "request_id": { "type": "string", "description": "Traceable request correlation ID" }
+            }
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": { "type": "string" },
+          "checks": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Per-dependency status (db, redis, worker, minio) — exact shape finalized in M1"
+          }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": ["email", "password", "display_name"],
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "password": { "type": "string", "format": "password" },
+          "display_name": { "type": "string" },
+          "ui_language": {
+            "type": "string",
+            "enum": ["en", "ja"],
+            "default": "en",
+            "description": "CF-003: en/ja per BP §5"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "password": { "type": "string", "format": "password" }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "required": ["access_token", "token_type"],
+        "properties": {
+          "access_token": { "type": "string" },
+          "token_type": { "type": "string", "example": "bearer" }
+        }
+      },
+      "WorkspaceSummary": {
+        "type": "object",
+        "required": ["id", "name", "owner_id", "created_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "owner_id": { "type": "string", "format": "uuid" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateWorkspaceRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" }
+        }
+      },
+      "AddMemberRequest": {
+        "type": "object",
+        "required": ["user_id", "role"],
+        "properties": {
+          "user_id": { "type": "string", "format": "uuid" },
+          "role": {
+            "type": "string",
+            "enum": ["owner", "admin", "editor", "viewer"],
+            "description": "BP §5 enum; CF-008 tracks 'editor' vs SRS/SAD/DBDD 'contributor'"
+          }
+        }
+      },
+      "DocumentSummary": {
+        "type": "object",
+        "required": ["id", "workspace_id", "title", "status", "created_by", "created_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "workspace_id": { "type": "string", "format": "uuid" },
+          "title": { "type": "string" },
+          "source_language": { "type": ["string", "null"], "enum": ["en", "ja", "mixed", null] },
+          "current_version_id": { "type": ["string", "null"], "format": "uuid" },
+          "status": {
+            "type": "string",
+            "enum": ["active", "archived", "deleting"],
+            "description": "BP §5 enum; CF-013 tracks SRS deletion workflow states"
+          },
+          "created_by": { "type": "string", "format": "uuid" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "DocumentVersionSummary": {
+        "type": "object",
+        "required": ["id", "document_id", "version_no", "file_sha256", "size_bytes", "status", "created_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "document_id": { "type": "string", "format": "uuid" },
+          "version_no": { "type": "integer" },
+          "file_sha256": { "type": "string" },
+          "size_bytes": { "type": "integer" },
+          "page_count": { "type": ["integer", "null"] },
+          "status": {
+            "type": "string",
+            "enum": ["uploaded", "parsing", "chunking", "indexing", "ready", "failed"],
+            "description": "BP §5 enum; CF-013 tracks SAD/DBDD 'queued'/'processing'/'indexed'/'deleted'"
+          },
+          "quality_score": { "type": ["number", "null"] },
+          "error_message": { "type": ["string", "null"] },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "DocumentUploadResponse": {
+        "type": "object",
+        "required": ["document", "version"],
+        "properties": {
+          "document": { "$ref": "#/components/schemas/DocumentSummary" },
+          "version": { "$ref": "#/components/schemas/DocumentVersionSummary" }
+        }
+      },
+      "PageElement": {
+        "type": "object",
+        "required": ["id", "kind", "char_start", "char_end"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "kind": {
+            "type": "string",
+            "enum": ["heading", "paragraph", "table", "figure", "caption", "list", "formula"]
+          },
+          "char_start": { "type": "integer" },
+          "char_end": { "type": "integer" },
+          "bbox": {
+            "type": ["array", "null"],
+            "items": { "type": "number" },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "[x0, y0, x1, y1]"
+          },
+          "content": { "type": ["object", "null"], "additionalProperties": true }
+        }
+      },
+      "PageDetail": {
+        "type": "object",
+        "required": ["id", "version_id", "page_no", "text", "extraction_method", "elements"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "version_id": { "type": "string", "format": "uuid" },
+          "page_no": { "type": "integer" },
+          "text": { "type": "string" },
+          "language": { "type": ["string", "null"] },
+          "extraction_method": { "type": "string", "enum": ["native", "ocr"] },
+          "quality_score": { "type": ["number", "null"] },
+          "elements": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/PageElement" }
+          }
+        }
+      },
+      "ProcessingJobSummary": {
+        "type": "object",
+        "required": ["id", "version_id", "stage", "status", "attempt"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "version_id": { "type": "string", "format": "uuid" },
+          "stage": { "type": "string", "enum": ["parse", "chunk", "embed", "index", "graph"] },
+          "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"] },
+          "attempt": { "type": "integer" },
+          "error": { "type": ["string", "null"] },
+          "started_at": { "type": ["string", "null"], "format": "date-time" },
+          "finished_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "VersionStatusResponse": {
+        "type": "object",
+        "required": ["version_id", "jobs"],
+        "properties": {
+          "version_id": { "type": "string", "format": "uuid" },
+          "jobs": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ProcessingJobSummary" }
+          }
+        }
+      },
+      "SearchRequest": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": { "type": "string" },
+          "version_ids": {
+            "type": ["array", "null"],
+            "items": { "type": "string", "format": "uuid" },
+            "description": "Optional explicit version filter (active versions used by default)"
+          }
+        }
+      },
+      "SearchCandidate": {
+        "type": "object",
+        "required": ["chunk_id", "version_id", "text"],
+        "properties": {
+          "chunk_id": { "type": "string", "format": "uuid" },
+          "version_id": { "type": "string", "format": "uuid" },
+          "text": { "type": "string" },
+          "dense_rank": { "type": ["integer", "null"] },
+          "keyword_rank": { "type": ["integer", "null"] },
+          "rrf_score": { "type": ["number", "null"] }
+        }
+      },
+      "SearchResponse": {
+        "type": "object",
+        "required": ["candidates"],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/SearchCandidate" }
+          }
+        }
+      },
+      "AskQuestionRequest": {
+        "type": "object",
+        "required": ["content"],
+        "properties": {
+          "content": { "type": "string" },
+          "response_language": {
+            "type": ["string", "null"],
+            "enum": ["en", "ja", null],
+            "description": "Optional requested output language (SRS §4.2, FR-GEN-003)"
+          }
+        }
+      },
+      "CitationItem": {
+        "type": "object",
+        "required": ["id", "chunk_id", "page_no", "char_start", "char_end", "support_score"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "chunk_id": { "type": "string", "format": "uuid" },
+          "page_no": { "type": "integer" },
+          "char_start": { "type": "integer" },
+          "char_end": { "type": "integer" },
+          "support_score": { "type": "number" }
+        }
+      },
+      "ClaimWithCitations": {
+        "type": "object",
+        "required": ["id", "claim_text", "position", "verification", "citations"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "claim_text": { "type": "string" },
+          "position": { "type": "integer" },
+          "verification": { "type": "string", "enum": ["supported", "partial", "unsupported"] },
+          "citations": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/CitationItem" }
+          }
+        }
+      },
+      "RetrievalTraceResponse": {
+        "type": "object",
+        "required": ["id", "message_id", "processed_query", "candidates", "prompt_version", "model_name"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "message_id": { "type": "string", "format": "uuid" },
+          "processed_query": { "type": "object", "additionalProperties": true },
+          "candidates": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+          "confidence": { "type": ["number", "null"] },
+          "prompt_version": { "type": "string" },
+          "model_name": { "type": "string" },
+          "latency_ms": { "type": ["object", "null"], "additionalProperties": true },
+          "input_tokens": { "type": ["integer", "null"] },
+          "output_tokens": { "type": ["integer", "null"] },
+          "cost_usd": { "type": ["number", "null"] }
+        }
+      },
+      "ConflictSummary": {
+        "type": "object",
+        "required": ["id", "claim_a_id", "claim_b_id", "conflict_type", "status", "detected_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "claim_a_id": { "type": "string", "format": "uuid" },
+          "claim_b_id": { "type": "string", "format": "uuid" },
+          "conflict_type": { "type": "string", "enum": ["contradiction", "numeric", "scope"] },
+          "explanation": { "type": ["string", "null"] },
+          "status": { "type": "string", "enum": ["open", "confirmed", "dismissed"] },
+          "detected_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,184 @@
+# KIZUNA Local Development Stack — M1 Application Foundation
+#
+# Foundation boundaries:
+# - postgres: Empty PG 16 + pgvector container (CF-001). NO schema/migrations (M2).
+# - redis:    Broker container for Celery bootstrap. NO job queues active (M6).
+# - minio:    Private S3-compatible object storage. NO upload workflows (M3).
+# - backend:  FastAPI M1 foundation (/health, /health/live, /health/ready, /metrics, /api/v1/meta).
+# - worker:   Minimal Celery 5 bootstrap. NO ingestion/graph/eval tasks (M3–M16).
+# - frontend: Next.js 15 / React 19 foundation shell (CF-002). NO feature UI (M15).
+#
+# Copy ../.env.example to ../.env before running:
+#   docker compose --env-file .env -f infra/docker-compose.yml up --build
+
+name: kizuna
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    # Upstream minio/minio was removed from Docker Hub (pull access denied / unauthorized)
+    # and quay.io/minio/minio lacks this release tag. Pinned community drop-in fork pgsty/silo
+    # preserves S3 API, MINIO_* env vars, /data volume layout, and /minio/health/live.
+    # Subject to project-owner confirmation / ADR for the local dev image change.
+    image: pgsty/silo:RELEASE.2026-12-16T00-00-00Z
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  backend:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.backend
+    restart: unless-stopped
+    environment:
+      KIZUNA_APP_NAME: ${KIZUNA_APP_NAME:-KIZUNA API}
+      KIZUNA_APP_VERSION: ${KIZUNA_APP_VERSION:-0.1.0-m1}
+      KIZUNA_ENVIRONMENT: ${KIZUNA_ENVIRONMENT:-development}
+      KIZUNA_LOG_LEVEL: ${KIZUNA_LOG_LEVEL:-INFO}
+      KIZUNA_API_V1_PREFIX: ${KIZUNA_API_V1_PREFIX:-/api/v1}
+      KIZUNA_HOST: ${KIZUNA_HOST:-0.0.0.0}
+      KIZUNA_PORT: ${KIZUNA_PORT:-8000}
+      KIZUNA_CORS_ORIGINS: ${KIZUNA_CORS_ORIGINS:-http://localhost:3000}
+      KIZUNA_DATABASE_URL: ${KIZUNA_DATABASE_URL:?Set KIZUNA_DATABASE_URL in .env}
+      KIZUNA_REDIS_URL: ${KIZUNA_REDIS_URL:?Set KIZUNA_REDIS_URL in .env}
+      KIZUNA_CELERY_BROKER_URL: ${KIZUNA_CELERY_BROKER_URL:-redis://redis:6379/0}
+      KIZUNA_CELERY_RESULT_BACKEND: ${KIZUNA_CELERY_RESULT_BACKEND:-redis://redis:6379/1}
+      KIZUNA_MINIO_ENDPOINT: ${KIZUNA_MINIO_ENDPOINT:-http://minio:9000}
+      KIZUNA_OTEL_ENABLED: ${KIZUNA_OTEL_ENABLED:-true}
+      KIZUNA_OTEL_SERVICE_NAME: ${KIZUNA_OTEL_SERVICE_NAME:-kizuna-backend}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  worker:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.backend
+    restart: unless-stopped
+    command: ["celery", "-A", "app.worker:celery_app", "worker", "--loglevel=info", "--concurrency=1"]
+    environment:
+      KIZUNA_ENVIRONMENT: ${KIZUNA_ENVIRONMENT:-development}
+      KIZUNA_LOG_LEVEL: ${KIZUNA_LOG_LEVEL:-INFO}
+      KIZUNA_REDIS_URL: ${KIZUNA_REDIS_URL:?Set KIZUNA_REDIS_URL in .env}
+      KIZUNA_CELERY_BROKER_URL: ${KIZUNA_CELERY_BROKER_URL:-redis://redis:6379/0}
+      KIZUNA_CELERY_RESULT_BACKEND: ${KIZUNA_CELERY_RESULT_BACKEND:-redis://redis:6379/1}
+      KIZUNA_OTEL_ENABLED: ${KIZUNA_OTEL_ENABLED:-false}
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "celery -A app.worker:celery_app inspect ping --timeout=5 | grep -q pong",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # Optional observability profile (CF-025)
+  prometheus:
+    image: prom/prometheus:v3.3.1
+    profiles: ["observability"]
+    restart: unless-stopped
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
